@@ -1,6 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { useState } from 'react'
-import type {CSSProperties } from 'react'
+import { useState, CSSProperties } from 'react'
 
 interface Editor {
   id: string
@@ -15,6 +14,24 @@ interface Editor {
 }
 
 const editors: Editor[] = [
+  {
+    id: 'new',
+    path: '/new',
+    label: 'Створити документ',
+    icon: '✦',
+    accent: '#a855f7',
+    accentDim: 'rgba(168,85,247,0.12)',
+    description: 'Новий документ з нуля. Редактор з форматуванням, зображеннями, збереженням у DOCX та PDF.',
+    features: [
+      'Жирний, курсив, підкреслення',
+      'Заголовки H1–H4',
+      'Списки та цитати',
+      'Вставка зображень',
+      'Кольори та виділення',
+      'Зберегти як DOCX або PDF',
+    ],
+    ext: 'новий',
+  },
   {
     id: 'pdf',
     path: '/pdf',
@@ -168,7 +185,7 @@ const styles: Record<string, CSSProperties> = {
   title: { fontSize: 'clamp(42px, 6vw, 72px)' as unknown as number, fontWeight: 600, letterSpacing: '-2px', lineHeight: 1.05, marginBottom: 20, color: 'var(--text-primary)' },
   titleAccent: { background: 'linear-gradient(135deg, #4f7ef8 0%, #2ecc8f 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' },
   subtitle: { fontSize: 17, color: 'var(--text-secondary)', lineHeight: 1.7, maxWidth: 420, margin: '0 auto' },
-  cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, width: '100%', maxWidth: 800, marginBottom: 48 },
+  cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 20, width: '100%', maxWidth: 1000, marginBottom: 48 },
   card: { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xl)', padding: '28px 28px 24px', textAlign: 'left', cursor: 'pointer', transition: 'all 0.2s ease', display: 'flex', flexDirection: 'column', gap: 12 },
   cardHovered: { transform: 'translateY(-3px)', boxShadow: 'var(--shadow-lg)' },
   cardTop: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' },

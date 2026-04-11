@@ -227,6 +227,188 @@ async def word_to_pdf(file: UploadFile = File(...)):
         raise HTTPException(500, str(e))
 
 
+@app.post("/api/word/create")
+async def word_create(data: dict):
+    """Конвертує HTML з TipTap редактора в DOCX"""
+    try:
+        from docx import Document
+        from docx.shared import Pt, RGBColor, Inches
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from bs4 import BeautifulSoup
+        import re
+
+        html = data.get("html", "")
+        title = data.get("title", "Документ")
+        soup = BeautifulSoup(html, "lxml")
+
+        doc = Document()
+        doc.core_properties.title = title
+
+        for section in doc.sections:
+            section.top_margin = Inches(1)
+            section.bottom_margin = Inches(1)
+            section.left_margin = Inches(1.2)
+            section.right_margin = Inches(1.2)
+
+        def apply_inline(run, tag):
+            el = tag
+            while el and el.name:
+                if el.name in ['strong', 'b']: run.bold = True
+                if el.name in ['em', 'i']: run.italic = True
+                if el.name == 'u': run.underline = True
+                if el.name == 's': run.font.strike = True
+                if el.name == 'code':
+                    run.font.name = 'Courier New'
+                    run.font.size = Pt(11)
+                style_attr = el.get('style', '')
+                color_match = re.search(r'color:\s*#([0-9a-fA-F]{6})', style_attr)
+                if color_match:
+                    h = color_match.group(1)
+                    run.font.color.rgb = RGBColor(int(h[0:2],16), int(h[2:4],16), int(h[4:6],16))
+                el = el.parent
+
+        def process_block(el, doc):
+            tag = el.name
+            if tag in ['h1','h2','h3','h4']:
+                p = doc.add_heading('', level=int(tag[1]))
+                for child in el.children:
+                    text = child.get_text() if hasattr(child, 'get_text') else str(child)
+                    if text: p.add_run(text)
+            elif tag == 'p':
+                p = doc.add_paragraph()
+                style_attr = el.get('style', '')
+                if 'center' in style_attr: p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                elif 'right' in style_attr: p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                elif 'justify' in style_attr: p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                for child in el.children:
+                    text = child.get_text() if hasattr(child, 'get_text') else str(child)
+                    if text:
+                        run = p.add_run(text)
+                        if hasattr(child, 'name'): apply_inline(run, child)
+            elif tag == 'ul':
+                for li in el.find_all('li', recursive=False):
+                    doc.add_paragraph(li.get_text(), style='List Bullet')
+            elif tag == 'ol':
+                for li in el.find_all('li', recursive=False):
+                    doc.add_paragraph(li.get_text(), style='List Number')
+            elif tag == 'blockquote':
+                p = doc.add_paragraph(el.get_text())
+                p.paragraph_format.left_indent = Inches(0.5)
+            elif tag == 'hr':
+                doc.add_paragraph('─' * 50)
+            elif tag in ['pre', 'code']:
+                p = doc.add_paragraph(el.get_text())
+                for run in p.runs:
+                    run.font.name = 'Courier New'
+                    run.font.size = Pt(11)
+
+        body = soup.find('body') or soup
+        for el in body.children:
+            if hasattr(el, 'name') and el.name:
+                process_block(el, doc)
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+
+        from fastapi.responses import Response
+        from urllib.parse import quote
+        safe_title = quote(re.sub(r'[^\w\s-]', '', title)[:50])
+        return Response(
+            content=buf.read(),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{safe_title}.docx"}
+        )
+    except ImportError as e:
+        raise HTTPException(503, f"Не встановлено: {e}. pip install python-docx beautifulsoup4 lxml")
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
+@app.post("/api/pdf/create")
+async def pdf_create(data: dict):
+    """Конвертує HTML з TipTap редактора в PDF через reportlab"""
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import cm
+        from reportlab.lib import colors
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+        from reportlab.platypus import ListFlowable, ListItem
+        from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_JUSTIFY
+        from bs4 import BeautifulSoup
+        import re
+
+        html = data.get("html", "")
+        title = data.get("title", "Документ")
+        soup = BeautifulSoup(html, "lxml")
+
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=A4,
+            rightMargin=2.5*cm, leftMargin=2.5*cm,
+            topMargin=2.5*cm, bottomMargin=2.5*cm, title=title)
+
+        styles = getSampleStyleSheet()
+        s_normal = ParagraphStyle('N', parent=styles['Normal'], fontSize=11, leading=18, spaceAfter=6)
+        s_h = {
+            1: ParagraphStyle('H1', parent=styles['Heading1'], fontSize=22, leading=28, spaceAfter=12, spaceBefore=16),
+            2: ParagraphStyle('H2', parent=styles['Heading2'], fontSize=17, leading=22, spaceAfter=8, spaceBefore=12),
+            3: ParagraphStyle('H3', parent=styles['Heading3'], fontSize=14, leading=18, spaceAfter=6, spaceBefore=10),
+            4: ParagraphStyle('H4', parent=styles['Heading4'], fontSize=12, leading=16, spaceAfter=4, spaceBefore=8),
+        }
+        s_quote = ParagraphStyle('Q', parent=s_normal, leftIndent=20, fontName='Helvetica-Oblique',
+            textColor=colors.HexColor('#555555'), backColor=colors.HexColor('#f8f9ff'))
+        s_code = ParagraphStyle('C', parent=styles['Code'], fontSize=10, fontName='Courier',
+            backColor=colors.HexColor('#f0f0f0'))
+
+        def esc(t): return t.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')
+
+        story = []
+        story.append(Paragraph(esc(title), s_h[1]))
+        story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#dddddd')))
+        story.append(Spacer(1, 12))
+
+        body = soup.find('body') or soup
+        for el in body.children:
+            if not hasattr(el, 'name') or not el.name: continue
+            tag = el.name
+            text = esc(el.get_text())
+            if tag in ['h1','h2','h3','h4']:
+                story.append(Paragraph(text, s_h[int(tag[1])]))
+            elif tag == 'p' and text.strip():
+                st = ParagraphStyle('pt', parent=s_normal)
+                a = el.get('style','')
+                if 'center' in a: st.alignment = TA_CENTER
+                elif 'right' in a: st.alignment = TA_RIGHT
+                elif 'justify' in a: st.alignment = TA_JUSTIFY
+                story.append(Paragraph(text, st))
+            elif tag == 'ul':
+                items = [ListItem(Paragraph(esc(li.get_text()), s_normal)) for li in el.find_all('li')]
+                if items: story.append(ListFlowable(items, bulletType='bullet'))
+            elif tag == 'ol':
+                items = [ListItem(Paragraph(esc(li.get_text()), s_normal)) for li in el.find_all('li')]
+                if items: story.append(ListFlowable(items, bulletType='1'))
+            elif tag == 'blockquote':
+                story.append(Paragraph(text, s_quote))
+            elif tag in ['pre','code']:
+                story.append(Paragraph(esc(el.get_text()), s_code))
+            elif tag == 'hr':
+                story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#dddddd')))
+            story.append(Spacer(1, 3))
+
+        doc.build(story)
+        buf.seek(0)
+
+        from fastapi.responses import Response
+        safe = re.sub(r'[^\w\s-]', '', title)[:50]
+        return Response(content=buf.read(), media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={safe}.pdf"})
+    except ImportError as e:
+        raise HTTPException(503, f"Не встановлено: {e}. pip install reportlab beautifulsoup4 lxml")
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
 @app.post("/api/word/extract-images")
 async def word_extract_images(file: UploadFile = File(...)):
     """Повертає список зображень у документі"""
